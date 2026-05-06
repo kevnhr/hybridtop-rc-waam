@@ -1,0 +1,37 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Results and Mesh files (too large for GitHub)
+results*/
+resultsHybridTop*/
+savedMeshers*/
+*.pickle
+*.png
+*.pdf
+*.svg
+*.csv
+
+# Temporary files
+.claude/
+.gemini/
+.vscode/
+.idea/
+*.log
+*.tmp
+*.temp
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env/
+bin/
+lib/
+share/
+include/
