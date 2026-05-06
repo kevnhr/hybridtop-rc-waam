@@ -40,6 +40,31 @@ from numba import njit
 import multiprocessing
 from concurrent.futures import ThreadPoolExecutor
 
+@njit(nogil=True)
+def matmul_numba(A, B):
+    """Manual matrix multiplication to avoid BLAS issues in Numba on Windows"""
+    res = np.zeros((A.shape[0], B.shape[1]))
+    for i in range(A.shape[0]):
+        for j in range(B.shape[1]):
+            for k in range(A.shape[1]):
+                res[i, j] += A[i, k] * B[k, j]
+    return res
+
+@njit(nogil=True)
+def det2x2_numba(M):
+    return M[0, 0] * M[1, 1] - M[0, 1] * M[1, 0]
+
+@njit(nogil=True)
+def inv2x2_numba(M):
+    """Manual 2x2 matrix inversion"""
+    det = det2x2_numba(M)
+    invM = np.zeros((2, 2))
+    invM[0, 0] = M[1, 1] / det
+    invM[0, 1] = -M[0, 1] / det
+    invM[1, 0] = -M[1, 0] / det
+    invM[1, 1] = M[0, 0] / det
+    return invM
+
 # Bilinear Material model
 @njit(nogil=True)
 def E_concrete(sigmap, Ec, Et, nu=0.2):
@@ -164,7 +189,7 @@ def LocalKbi(eNode,Node, W,SdNdxi, Nu0,Ec,Et, sigmap, theta, he=1.0):
                    [-2 * np.sin(theta) * np.cos(theta), 2 * np.sin(theta) * np.cos(theta), (np.cos(theta)) ** 2 - (np.sin(theta)) ** 2]])
     
     # Global constitutive matrix: D = Qe^T × Dp × Qe
-    D = Qe.T @ Dp @ Qe
+    D = matmul_numba(matmul_numba(Qe.T, Dp), Qe)
     
     # Initialize element matrices
     nn = eNode.size                    # Number of nodes in element
@@ -178,12 +203,12 @@ def LocalKbi(eNode,Node, W,SdNdxi, Nu0,Ec,Et, sigmap, theta, he=1.0):
         
         # Jacobian matrix: J = ∂x/∂ξ = Σ xi × ∂Ni/∂ξ
         NodeT = np.ascontiguousarray(Node[eNode, :].T)  # Element node coordinates
-        J0 = NodeT @ dNdxi                              # Jacobian matrix [2×2]
-        detJ = np.linalg.det(J0)                        # Jacobian determinant |J|
-        invJ = np.ascontiguousarray(np.linalg.inv(J0))  # Inverse Jacobian J^(-1)
+        J0 = matmul_numba(NodeT, dNdxi)                 # Jacobian matrix [2×2]
+        detJ = det2x2_numba(J0)                         # Jacobian determinant |J|
+        invJ = np.ascontiguousarray(inv2x2_numba(J0))   # Inverse Jacobian J^(-1)
         
         # Shape function derivatives in physical coordinates: ∂N/∂x = ∂N/∂ξ × J^(-1)
-        dNdx = dNdxi @ invJ
+        dNdx = matmul_numba(dNdxi, invJ)
         
         # Strain-displacement matrix B: ε = B × U_e
         # For 2D plane stress: ε = [εxx, εyy, γxy]^T
@@ -198,12 +223,12 @@ def LocalKbi(eNode,Node, W,SdNdxi, Nu0,Ec,Et, sigmap, theta, he=1.0):
         # Extract scalar weight - handle both 1D and 2D weight arrays
         wq = float(W[q])  if W.ndim == 1 else float(W[q, 0])
         dV = he * wq * detJ         # Differential volume element (area × weight)
-        temp = D @ B * dV
+        temp = matmul_numba(D, B) * dV
         
         ElemVol += dV  # Accumulate element volume by quadrature contributions
         # Ke = ∫ B^T * D * B * dV
         # Accumulate stiffness matrix: Ke += B^T × D × B × w × |J| × t
-        Ke = Ke + B.transpose() @ temp
+        Ke = Ke + matmul_numba(B.transpose(), temp)
         
         # DB = ∫ D * B * dV
         # Accumulate for stress recovery: DB += D × B × w × |J| × t
@@ -247,7 +272,7 @@ def calcsigma(DB, Ue, ElemArea, ElemVol):
     Returns:
         sigma: Stress vector [σxx, σyy, τxy] in MPa (area-averaged, correct units)
     """
-    return (DB @ Ue) / (ElemVol)
+    return matmul_numba(DB, Ue) / (ElemVol)
 
 @njit(nogil = True)
 def calctheta(sigma):
@@ -288,8 +313,8 @@ def calctheta(sigma):
                   [np.sin(theta),  np.cos(theta)]])
     
     # Transform stress tensor to principal coordinates
-    sp = t.T @ np.array([[sigma[0], sigma[2]], 
-                         [sigma[2], sigma[1]]]) @ t
+    sp = matmul_numba(matmul_numba(t.T, np.array([[sigma[0], sigma[2]], 
+                         [sigma[2], sigma[1]]])), t)
     
     # Extract principal stress components
     sigmap = np.array([sp[0, 0], sp[1, 1], sp[0, 1]])
@@ -324,7 +349,7 @@ def calcdeformation(T, length, Ue):
         BarType: Bar activation state (0=inactive, 1=active)
     """
     # Transform global displacements to local axial displacements
-    Ul = T @ Ue
+    Ul = matmul_numba(T, Ue)
     
     # Calculate axial strain: ε = (u₂ - u₁) / L
     e = (Ul[1] - Ul[0]) / length

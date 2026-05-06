@@ -31,7 +31,10 @@ Methodology reference
   docs/Methodology for WAAM Optimised Rebar for RC Beams.md
 """
 
-# ============================================================
+import os
+import sys
+
+
 # OPTIMIZATION MODE  ← CHANGE THIS LINE TO SWITCH MODE
 # ============================================================
 
@@ -39,6 +42,8 @@ MODE = "bars_only"   # Options:
 # "bars_only"            Mode 1: Size only (MBESO / SIMP / MMA, no SSM)
 # "concrete_bars"        Mode 2: Concurrent concrete + bars (no SSM)
 # "bars_only_ssm"        Mode 3: Size + shape via SSM  ← PRIMARY WAAM METHOD
+
+
 # "concrete_bars_ssm"    Mode 4: Concrete + bars + SSM [TODO — see optimization/mode4_concrete_bars_ssm.py]
 
 # ============================================================
@@ -111,5 +116,11 @@ if __name__ == '__main__':
         )
 
     import importlib
-    mod = importlib.import_module(_MODES[MODE])
-    mod.run(config)
+    try:
+        mod = importlib.import_module(_MODES[MODE])
+        mod.run(config)
+    except Exception as e:
+        print(f"\n[FATAL ERROR] {type(e).__name__}: {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)

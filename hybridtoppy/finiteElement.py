@@ -754,8 +754,26 @@ class FiniteElementStructure:
         Kl = K[self.FreeDofs,:][:,self.FreeDofs]
         
         # Solve reduced linear system: K_free * U_free = F_free
-        # Using sparse direct solver (LU decomposition)
-        self.U[self.FreeDofs] = spsolve(Kl, self.F[self.FreeDofs])
+        # Add a tiny epsilon to the diagonal for numerical stability (prevents singular matrices)
+        Kl = Kl + sparse.eye(Kl.shape[0]) * 1e-7
+        
+        # Check for NaNs or Inf in the matrix to prevent solver crashes
+        if not np.all(np.isfinite(Kl.data)):
+            print("      [WARNING] Kl contains NaNs or Inf! Fixing...")
+            Kl.data = np.nan_to_num(Kl.data, nan=0.0, posinf=1.0e10, neginf=-1.0e10)
+        
+        # Using iterative GMRES solver instead of direct spsolve for improved robustness on Windows
+        from scipy.sparse.linalg import gmres
+        try:
+            # atol ensures the solver doesn't stop too early or too late
+            U_free, exit_code = gmres(Kl, self.F[self.FreeDofs], atol=1e-8, maxiter=5000)
+            if exit_code != 0:
+                print(f"      [WARNING] GMRES exited with code {exit_code} (convergence issue)")
+            self.U[self.FreeDofs] = U_free
+        except Exception as e:
+            print(f"      [ERROR] GMRES failed: {e}. Falling back to spsolve...")
+            from scipy.sparse.linalg import spsolve
+            self.U[self.FreeDofs] = spsolve(Kl, self.F[self.FreeDofs])
 
         # Fixed DOFs remain zero (displacement boundary conditions)
 
